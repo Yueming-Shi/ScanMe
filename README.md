@@ -4,7 +4,7 @@ ScanMe turns UTF-8 text into numbered QR code PNGs and restores the exact text f
 
 ## Requirements and build
 
-You need Go 1.22 or later. The QR libraries are written in Go and require no native dependencies. From the project directory, fetch the dependencies, run the tests, and build the CLI.
+You need Go 1.22 or later. CI and release builds use Go 1.27.x, and CI also tests compatibility with Go 1.22.x. The QR libraries are written in Go and require no native dependencies. From the project directory, fetch the dependencies, run the tests, and build the CLI.
 
 ```sh
 go mod tidy
@@ -28,8 +28,22 @@ Replace the example version, commit, and build time with your build values. On W
 
 The `< note.txt` example uses shell input redirection. On Windows, run that example from Command Prompt with `scanme.exe`.
 
-With no `--text` or `--in`, `encode` reads stdin until EOF. The default output directory is `scanme-out`. Use a fresh directory for each message so old PNGs cannot be picked up during decode. The default chunk limit is 600 content bytes, and the default image size is 1024 × 1024 pixels. If a chunk exceeds QR capacity, lower `--chunk`. If the image is too small for its QR code, increase `--size`.
+With no `--text` or `--in`, `encode` reads stdin. The default output directory is `scanme-out`. Use a fresh `--out` directory for each message or pass `--force` to replace the existing `part-*-of-*.png` files. ScanMe renders all the new PNGs before publishing them and refuses a final part path that is a symlink. Only one encode can write to a directory at a time. The default chunk limit is 600 content bytes, and the default image size is 1024 × 1024 pixels. If the image is too small for its QR code, increase `--size`.
 
-`decode` reads the PNGs directly inside each directory and any individual images you pass. It verifies the checksum before writing the text and preserves all characters and line endings. Without `--out`, it writes to stdout without adding a newline.
+`decode` reads regular files with a case-insensitive `.png` extension directly inside each directory. It accepts symlinks to regular files as individual file arguments. It validates frame metadata as it reads the images, ignores identical duplicate parts, and verifies the checksum before writing the text. `decode --out` stages the text beside the destination and requires `--force` to replace an existing file. ScanMe refuses a destination that resolves to an input image. Publishing a new file without `--force` requires hard-link support on the destination filesystem. Without `--out`, `decode` writes to stdout without adding a newline and preserves all characters and line endings.
+
+## Limits
+
+| Operation | Limit |
+| --- | --- |
+| Encode `--chunk` | 1–1,699 content bytes per part |
+| Encode `--size` | 128–4,096 pixels per side |
+| Encode input | 65,535 × `--chunk` bytes. File and stdin reads stop at the limit plus one byte to detect overflow. |
+| Decode PNG file | 20 MiB per file |
+| Decode PNG dimensions | 8,192 pixels per side and 32 megapixels (32,000,000 pixels) per image, checked before decoding pixels |
+| Decode file count | 70,000 input images, including duplicates |
+| Decode payload | 64 MiB across unique parts |
+
+For a ScanMe round trip, the original payload must also fit within the 64 MiB decode limit.
 
 See the [frame format](docs/PROTOCOL.md) for the wire protocol and reserved content types.

@@ -12,8 +12,10 @@ Each QR contains the ASCII prefix `SM1:` followed by the binary frame encoded wi
 | 14 | 32 | Raw SHA-256 digest of the full codec payload before splitting |
 | 46 | Remaining bytes | Chunk of the codec payload |
 
-All parts must agree on message ID, content type, total, and digest. Part indices must be smaller than the total. The receiver accepts parts in any order and permits identical copies of a part. Once every index is present, it concatenates the chunks in index order and compares the result's SHA-256 digest with the header before passing the payload to the codec.
+All parts must agree on message ID, content type, total, and digest. Part indices must be smaller than the total. The receiver checks this metadata as each frame arrives. It accepts parts in any order, ignores identical copies, and rejects conflicting copies. Once every index is present, it concatenates the chunks in index order and compares the result's SHA-256 digest with the header before passing the payload to the codec.
 
-The text codec stores UTF-8 bytes as supplied. Chunk boundaries can fall inside a UTF-8 character because the codec validates the complete payload. An empty payload uses one frame with an empty chunk and the SHA-256 digest of the empty byte sequence.
+The text codec stores UTF-8 bytes as supplied. Chunk boundaries can fall inside a UTF-8 character because the codec validates the complete payload. An empty payload uses one frame with an empty chunk and the SHA-256 digest of the empty byte sequence. The receiver rejects an empty payload assembled from multiple frames.
 
-PNG filenames use one-based numbering with at least three digits per field, as in `part-001-of-003.png`. The frame headers determine ordering and identity during decode.
+PNG filenames use one-based numbering with at least three digits per field, as in `part-001-of-003.png`. The frame headers determine ordering and identity during decode. Use a fresh `encode --out` directory per message or pass `--force` to replace the prior part PNGs. `decode --out` also requires `--force` to replace an existing output file.
+
+The CLI limits PNG size and dimensions, the number of input files, and the decoded payload to 64 MiB across unique parts. The frame layout and encoding are compatible with `v0.1.0-rc.1`. See [CLI limits](../README.md#limits) for the full limits.

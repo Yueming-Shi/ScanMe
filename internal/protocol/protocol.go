@@ -16,10 +16,12 @@ const (
 	TypeAudio   byte = 3
 	TypeVideo   byte = 4
 
+	MaxParts        = 65535
+	MaxPayloadBytes = 64 << 20
+
 	prefix     = "SM1:"
 	version    = 1
 	headerSize = 46
-	maxParts   = 65535
 )
 
 type Frame struct {
@@ -42,8 +44,8 @@ func Split(contentType byte, data []byte, chunkSize int) ([]Frame, error) {
 	if len(data) > 0 {
 		total = 1 + (len(data)-1)/chunkSize
 	}
-	if total > maxParts {
-		return nil, fmt.Errorf("message needs %d parts; maximum is %d", total, maxParts)
+	if total > MaxParts {
+		return nil, fmt.Errorf("message needs %d parts; maximum is %d", total, MaxParts)
 	}
 
 	head := Frame{ContentType: contentType, Total: uint16(total), Checksum: sha256.Sum256(data)}
@@ -108,40 +110,78 @@ func Unmarshal(encoded string) (Frame, error) {
 }
 
 func Reassemble(frames []Frame) (byte, []byte, error) {
-	if len(frames) == 0 {
-		return 0, nil, fmt.Errorf("missing parts: no frames supplied")
-	}
-	first := frames[0]
-	parts := make([]*Frame, int(first.Total))
-	for i := range frames {
-		frame := &frames[i]
-		if err := frame.validate(); err != nil {
+	var assembly Assembly
+	for _, frame := range frames {
+		if err := assembly.Add(frame); err != nil {
 			return 0, nil, err
 		}
-		if frame.MessageID != first.MessageID {
-			return 0, nil, fmt.Errorf("mixed message IDs")
-		}
-		if frame.Total != first.Total || frame.ContentType != first.ContentType || frame.Checksum != first.Checksum {
-			return 0, nil, fmt.Errorf("bad header: inconsistent metadata for part %d", int(frame.Index)+1)
-		}
-		previous := parts[frame.Index]
-		if previous != nil && !bytes.Equal(previous.Chunk, frame.Chunk) {
-			return 0, nil, fmt.Errorf("conflicting duplicate part %d", int(frame.Index)+1)
-		}
-		parts[frame.Index] = frame
 	}
+	return assembly.Finish()
+}
 
-	var data []byte
-	for i, frame := range parts {
-		if frame == nil {
-			return 0, nil, fmt.Errorf("missing part %d of %d", i+1, first.Total)
-		}
-		data = append(data, frame.Chunk...)
+// Assembly validates and retains the unique frames of one message.
+type Assembly struct {
+	first Frame
+	parts map[uint16][]byte
+	size  int
+}
+
+func (a *Assembly) Add(frame Frame) error {
+	if err := frame.validate(); err != nil {
+		return err
 	}
-	if sha256.Sum256(data) != first.Checksum {
+	if a.parts != nil {
+		if frame.MessageID != a.first.MessageID {
+			return fmt.Errorf("mixed message IDs")
+		}
+		if frame.Total != a.first.Total || frame.ContentType != a.first.ContentType || frame.Checksum != a.first.Checksum {
+			return fmt.Errorf("bad header: inconsistent metadata for part %d", int(frame.Index)+1)
+		}
+		if previous, ok := a.parts[frame.Index]; ok {
+			if !bytes.Equal(previous, frame.Chunk) {
+				return fmt.Errorf("conflicting duplicate part %d", int(frame.Index)+1)
+			}
+			return nil
+		}
+	}
+	if len(frame.Chunk) > MaxPayloadBytes-a.size {
+		return fmt.Errorf("decoded payload exceeds %d MiB", MaxPayloadBytes>>20)
+	}
+	if a.parts == nil {
+		a.first = frame
+		a.first.Chunk = nil
+		a.parts = make(map[uint16][]byte)
+	}
+	a.parts[frame.Index] = frame.Chunk
+	a.size += len(frame.Chunk)
+	return nil
+}
+
+func (a *Assembly) Finish() (byte, []byte, error) {
+	if len(a.parts) == 0 {
+		return 0, nil, fmt.Errorf("missing parts: no frames supplied")
+	}
+	if len(a.parts) != int(a.first.Total) {
+		for i := uint16(0); i < a.first.Total; i++ {
+			if _, ok := a.parts[i]; !ok {
+				return 0, nil, fmt.Errorf("missing part %d of %d", int(i)+1, a.first.Total)
+			}
+		}
+	}
+	if a.size == 0 && a.first.Total > 1 {
+		return 0, nil, fmt.Errorf("bad header: empty payload must use a single part")
+	}
+	var data []byte
+	if a.size > 0 {
+		data = make([]byte, 0, a.size)
+	}
+	for i := uint16(0); i < a.first.Total; i++ {
+		data = append(data, a.parts[i]...)
+	}
+	if sha256.Sum256(data) != a.first.Checksum {
 		return 0, nil, fmt.Errorf("checksum mismatch")
 	}
-	return first.ContentType, data, nil
+	return a.first.ContentType, data, nil
 }
 
 func (f Frame) validate() error {

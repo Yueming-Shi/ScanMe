@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"reflect"
 	"strings"
@@ -89,6 +90,20 @@ func TestUnmarshalBadHeader(t *testing.T) {
 	}
 }
 
+func TestUnmarshalRejectsNoncanonicalBase64(t *testing.T) {
+	raw := make([]byte, 46)
+	raw[0], raw[1], raw[13] = 1, TypeText, 1
+	canonical := base64.RawURLEncoding.EncodeToString(raw)
+	if _, err := Unmarshal("SM1:" + canonical); err != nil {
+		t.Fatalf("canonical frame rejected: %v", err)
+	}
+	for _, body := range []string{canonical + "==", canonical[:len(canonical)-1] + "B"} {
+		if _, err := Unmarshal("SM1:" + body); err == nil {
+			t.Errorf("accepted noncanonical base64url %q", body)
+		}
+	}
+}
+
 func TestSplitEmpty(t *testing.T) {
 	frames, err := Split(TypeText, nil, 1)
 	if err != nil || len(frames) != 1 {
@@ -97,6 +112,49 @@ func TestSplitEmpty(t *testing.T) {
 	gotType, got, err := Reassemble(frames)
 	if err != nil || gotType != TypeText || len(got) != 0 {
 		t.Fatalf("Reassemble(empty) = %d, %q, %v", gotType, got, err)
+	}
+}
+
+func TestReassembleRejectsMultipartEmpty(t *testing.T) {
+	first := Frame{ContentType: TypeText, Total: 2, Checksum: sha256.Sum256(nil)}
+	second := first
+	second.Index = 1
+	if _, _, err := Reassemble([]Frame{first, second}); err == nil {
+		t.Fatal("Reassemble accepted a multipart empty message")
+	}
+}
+
+func TestAssemblyLimitsUniquePayload(t *testing.T) {
+	var assembly Assembly
+	chunk := make([]byte, 2048)
+	frame := Frame{ContentType: TypeText, Total: 32769, Chunk: chunk}
+	for frame.Index = 0; frame.Index < 32768; frame.Index++ {
+		if err := assembly.Add(frame); err != nil {
+			t.Fatalf("add part %d: %v", frame.Index, err)
+		}
+	}
+	duplicate := frame
+	duplicate.Index--
+	if err := assembly.Add(duplicate); err != nil {
+		t.Fatalf("duplicate at payload limit: %v", err)
+	}
+	if err := assembly.Add(frame); err == nil || !strings.Contains(err.Error(), "64 MiB") {
+		t.Fatalf("add part beyond payload limit: %v", err)
+	}
+}
+
+func TestSplitMaximumParts(t *testing.T) {
+	data := bytes.Repeat([]byte{'x'}, 65535)
+	frames, err := Split(TypeText, data, 1)
+	if err != nil || len(frames) != 65535 {
+		t.Fatalf("Split = %d frames, %v; want 65535 frames", len(frames), err)
+	}
+	last := frames[len(frames)-1]
+	if last.Total != 65535 || last.Index != 65534 {
+		t.Fatalf("last frame index = %d, total = %d", last.Index, last.Total)
+	}
+	if _, got, err := Reassemble(frames); err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("Reassemble = %d bytes, %v; want %d bytes", len(got), err, len(data))
 	}
 }
 

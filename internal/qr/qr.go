@@ -1,19 +1,31 @@
 package qr
 
 import (
+	"bytes"
 	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
 	"image/png"
-	"os"
+	"io"
 
 	"github.com/makiuchi-d/gozxing"
 	reader "github.com/makiuchi-d/gozxing/qrcode"
 	"github.com/skip2/go-qrcode"
 )
 
-func Write(path, content string, size int) error {
+const (
+	MaxPNGBytes    = 20 << 20
+	MaxImageSide   = 8192
+	MaxImagePixels = 32_000_000
+	MinRenderSize  = 128
+	MaxRenderSize  = 4096
+)
+
+func Write(w io.Writer, content string, size int) error {
+	if size < MinRenderSize || size > MaxRenderSize {
+		return fmt.Errorf("image size must be between %d and %d pixels", MinRenderSize, MaxRenderSize)
+	}
 	code, err := qrcode.New(content, qrcode.Medium)
 	if err != nil {
 		return err
@@ -36,31 +48,33 @@ func Write(path, content string, size int) error {
 		}
 	}
 
-	file, err := os.Create(path)
-	if err != nil {
-		return err
-	}
-	err = png.Encode(file, img)
-	closeErr := file.Close()
-	if err != nil {
-		return err
-	}
-	return closeErr
+	return png.Encode(w, img)
 }
 
-func Read(path string) (string, error) {
-	file, err := os.Open(path)
+func Read(r io.Reader) (string, error) {
+	data, err := io.ReadAll(io.LimitReader(r, MaxPNGBytes+1))
 	if err != nil {
-		return "", fmt.Errorf("unreadable image %q: %w", path, err)
+		return "", err
 	}
-	defer file.Close()
-	img, err := png.Decode(file)
+	if len(data) > MaxPNGBytes {
+		return "", fmt.Errorf("PNG exceeds %d MiB", MaxPNGBytes>>20)
+	}
+	config, err := png.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return "", fmt.Errorf("unreadable image %q: %w", path, err)
+		return "", err
+	}
+	if config.Width <= 0 || config.Height <= 0 || config.Width > MaxImageSide || config.Height > MaxImageSide ||
+		config.Width > MaxImagePixels/config.Height {
+		return "", fmt.Errorf("PNG dimensions %dx%d exceed limits (%d pixels per side, %d pixels total)",
+			config.Width, config.Height, MaxImageSide, MaxImagePixels)
+	}
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		return "", err
 	}
 	bitmap, err := gozxing.NewBinaryBitmapFromImage(img)
 	if err != nil {
-		return "", fmt.Errorf("unreadable image %q: %w", path, err)
+		return "", err
 	}
 	decoder := reader.NewQRCodeReader()
 	result, err := decoder.Decode(bitmap, map[gozxing.DecodeHintType]interface{}{
@@ -72,7 +86,7 @@ func Read(path string) (string, error) {
 		})
 	}
 	if err != nil {
-		return "", fmt.Errorf("unreadable QR code in %q: %w", path, err)
+		return "", fmt.Errorf("unreadable QR code: %w", err)
 	}
 	return result.GetText(), nil
 }
