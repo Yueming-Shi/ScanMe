@@ -16,10 +16,10 @@ func TestEncodeDecodePNG(t *testing.T) {
 		t.Fatalf("encode: %v (%s)", err, &stderr)
 	}
 	paths, err := filepath.Glob(filepath.Join(dir, "part-*-of-*.png"))
-	if err != nil || len(paths) != 7 {
-		t.Fatalf("got %d PNG parts, %v; want 7", len(paths), err)
+	if err != nil || len(paths) != 9 {
+		t.Fatalf("got %d PNG parts, %v; want 9", len(paths), err)
 	}
-	if filepath.Base(paths[0]) != "part-001-of-007.png" {
+	if filepath.Base(paths[0]) != "part-001-of-009.png" {
 		t.Fatalf("wrong filename: %s", paths[0])
 	}
 	args := []string{"decode"}

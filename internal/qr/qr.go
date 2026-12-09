@@ -18,7 +18,7 @@ func Write(path, content string, size int) error {
 	if err != nil {
 		return err
 	}
-	modules := code.Bitmap()
+	modules := code.Bitmap() // Includes the quiet zone.
 	scale := size / len(modules)
 	if scale < 1 {
 		return fmt.Errorf("image size %d is too small; need at least %d pixels", size, len(modules))
@@ -62,7 +62,15 @@ func Read(path string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("unreadable image %q: %w", path, err)
 	}
-	result, err := reader.NewQRCodeReader().DecodeWithoutHints(bitmap)
+	decoder := reader.NewQRCodeReader()
+	result, err := decoder.Decode(bitmap, map[gozxing.DecodeHintType]interface{}{
+		gozxing.DecodeHintType_TRY_HARDER: true,
+	})
+	if err != nil {
+		result, err = decoder.Decode(bitmap, map[gozxing.DecodeHintType]interface{}{
+			gozxing.DecodeHintType_PURE_BARCODE: true,
+		})
+	}
 	if err != nil {
 		return "", fmt.Errorf("unreadable QR code in %q: %w", path, err)
 	}

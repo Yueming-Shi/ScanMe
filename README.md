@@ -18,7 +18,7 @@ Replace the example version, commit, and build time with your build values. On W
 
 ```sh
 ./scanme encode --text "Hello, 你好，世界"
-./scanme encode --in note.txt --out note-qr --chunk 800 --size 512
+./scanme encode --in note.txt --out note-qr --chunk 600 --size 1024
 ./scanme encode --out stdin-qr < note.txt
 ./scanme decode scanme-out
 ./scanme decode --out restored.txt note-qr
@@ -28,7 +28,7 @@ Replace the example version, commit, and build time with your build values. On W
 
 The `< note.txt` example uses shell input redirection. On Windows, run that example from Command Prompt with `scanme.exe`.
 
-With no `--text` or `--in`, `encode` reads stdin until EOF. The default output directory is `scanme-out`. Use a fresh directory for each message so old PNGs cannot be picked up during decode. The default chunk limit is 800 content bytes, and the default image size is 512 × 512 pixels. If a chunk exceeds QR capacity, lower `--chunk`. If the image is too small for its QR code, increase `--size`.
+With no `--text` or `--in`, `encode` reads stdin until EOF. The default output directory is `scanme-out`. Use a fresh directory for each message so old PNGs cannot be picked up during decode. The default chunk limit is 600 content bytes, and the default image size is 1024 × 1024 pixels. If a chunk exceeds QR capacity, lower `--chunk`. If the image is too small for its QR code, increase `--size`.
 
 `decode` reads the PNGs directly inside each directory and any individual images you pass. It verifies the checksum before writing the text and preserves all characters and line endings. Without `--out`, it writes to stdout without adding a newline.
 

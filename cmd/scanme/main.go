@@ -62,8 +62,8 @@ func encode(args []string, stdin io.Reader, stderr io.Writer) error {
 	text := flags.String("text", "", "UTF-8 text to encode")
 	in := flags.String("in", "", "read UTF-8 text from a file")
 	out := flags.String("out", "scanme-out", "directory for QR code PNGs")
-	chunk := flags.Int("chunk", 800, "maximum content bytes per QR code")
-	size := flags.Int("size", 512, "PNG width and height in pixels")
+	chunk := flags.Int("chunk", 600, "maximum content bytes per QR code")
+	size := flags.Int("size", 1024, "PNG width and height in pixels")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
