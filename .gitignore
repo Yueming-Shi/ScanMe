@@ -1,0 +1,4 @@
+/scanme
+*.exe
+*.test
+/scanme-out/
