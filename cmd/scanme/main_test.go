@@ -200,6 +200,56 @@ func TestEncodeCleansTempsWhenStagingFails(t *testing.T) {
 	}
 }
 
+func TestEncodeForceRestoresBatchOnRenameFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		failAt int
+	}{
+		{"backup", 2},  // Move the first old part, then fail on the second.
+		{"publish", 4}, // Move both old parts and publish one new part, then fail.
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			args := []string{"encode", "--out", dir, "--chunk", "4", "--size", "256"}
+			if err := run(args, strings.NewReader("old data"), io.Discard, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			oldParts := []string{"part-001-of-002.png", "part-002-of-002.png"}
+			oldData := make([][]byte, len(oldParts))
+			for i, name := range oldParts {
+				data, err := os.ReadFile(filepath.Join(dir, name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				oldData[i] = data
+			}
+
+			injected := errors.New("injected rename failure")
+			rename := renamePNG
+			t.Cleanup(func() { renamePNG = rename })
+			calls := 0
+			renamePNG = func(from, to string) error {
+				calls++
+				if calls == tc.failAt {
+					return injected
+				}
+				return rename(from, to)
+			}
+			if err := run(append(args, "--force"), strings.NewReader("new batch"), io.Discard, io.Discard); !errors.Is(err, injected) {
+				t.Fatalf("force encode: %v, want %v", err, injected)
+			}
+			for i, name := range oldParts {
+				if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || !bytes.Equal(got, oldData[i]) {
+					t.Errorf("old part %q was not restored byte-identically: %v", name, err)
+				}
+			}
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) != len(oldParts) {
+				t.Fatalf("output directory after rollback contains %v, %v", entries, err)
+			}
+		})
+	}
+}
+
 func TestEncodeDecodeSymlinkParent(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("requires Unix symlink and parent traversal semantics")
@@ -328,12 +378,5 @@ func TestImagePathsSymlinkPolicy(t *testing.T) {
 	}
 	if paths, err := imagePaths([]string{link}); err != nil || len(paths) != 1 || paths[0] != link {
 		t.Fatalf("explicit image paths = %v, %v; want %q", paths, err, link)
-	}
-	dirLink := filepath.Join(t.TempDir(), "dirlink")
-	if err := os.Symlink(dir, dirLink); err != nil {
-		t.Skipf("cannot create directory symlink: %v", err)
-	}
-	if paths, err := imagePaths([]string{dirLink + string(os.PathSeparator)}); err == nil {
-		t.Fatalf("accepted directory symlink, got %v", paths)
 	}
 }

@@ -28,9 +28,9 @@ Replace the example version, commit, and build time with your build values. On W
 
 The `< note.txt` example uses shell input redirection. On Windows, run that example from Command Prompt with `scanme.exe`.
 
-With no `--text` or `--in`, `encode` reads stdin. The default output directory is `scanme-out`. Use a fresh `--out` directory for each message or pass `--force` to replace existing part files. Part files are regular files named like `part-001-of-002.png`, with at least three digits in each field and case-insensitive matching. ScanMe stages all new PNGs in the output directory before deleting any old parts and renaming the new files into place. The default chunk limit is 600 content bytes, and the default image size is 1024 × 1024 pixels. If the image is too small for its QR code, increase `--size`.
+With no `--text` or `--in`, `encode` reads stdin. The default output directory is `scanme-out`. Use a fresh `--out` directory for each message or pass `--force` to replace existing part files. Part files are regular files named like `part-001-of-002.png`, with at least three digits in each field and case-insensitive matching. ScanMe stages all new PNGs before moving old parts to backups in the output directory. It restores the previous batch if a move or publish step fails and deletes the backups after publishing the full replacement. The default chunk limit is 600 content bytes, and the default image size is 1024 × 1024 pixels. If the image is too small for its QR code, increase `--size`.
 
-`decode` reads only part files directly inside each directory. Individual file arguments can have any name and can be symlinks to regular files. ScanMe validates frame metadata as it reads the images, ignores identical duplicate parts, and verifies the checksum before writing the text. `decode --out` stages the text beside the destination and requires `--force` to replace an existing file. ScanMe refuses a destination that resolves to an input image. Without `--out`, `decode` writes to stdout without adding a newline and preserves all characters and line endings.
+`decode` reads only part files directly inside each directory and skips symlinks it finds there. Explicit arguments can be symlinks to regular files or directories. Individual file arguments can have any name. ScanMe validates frame metadata as it reads the images, ignores identical duplicate parts, and verifies the checksum before writing the text. `decode --out` stages the text beside the destination and requires `--force` to replace an existing file. ScanMe refuses a destination that resolves to an input image. Without `--out`, `decode` writes to stdout without adding a newline and preserves all characters and line endings.
 
 ## Limits
 
@@ -49,6 +49,6 @@ For a ScanMe round trip, use `--size` at most 4,000 so the square PNGs fit the d
 ## Known limitations
 
 - Decoding untrusted PNGs can be slow and CPU-heavy even within the image limits.
-- ScanMe is a single-user CLI. Keep local files stable while it runs and use each output directory from one process at a time. An interrupted encode can leave an incomplete batch or temporary files.
+- ScanMe is a single-user CLI. Keep local files stable while it runs and use each output directory from one process at a time. An interrupted encode can leave an incomplete batch, temporary files, or backups.
 
 See the [frame format](docs/PROTOCOL.md) for the wire protocol and reserved content types.

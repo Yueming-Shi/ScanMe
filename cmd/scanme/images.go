@@ -2,10 +2,12 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 
 	"github.com/Yueming-Shi/ScanMe/internal/qr"
 )
@@ -39,12 +41,12 @@ func imagePaths(args []string) ([]string, error) {
 	var paths []string
 	for _, arg := range args {
 		path := arg
-		// A trailing separator would make Lstat follow a directory symlink.
+		// Require a directory when the argument ends in a separator.
 		rootLen := len(filepath.VolumeName(path)) + 1
 		for len(path) > rootLen && os.IsPathSeparator(path[len(path)-1]) {
 			path = path[:len(path)-1]
 		}
-		info, err := os.Lstat(path)
+		info, err := os.Stat(path)
 		if err != nil {
 			return nil, fmt.Errorf("unreadable image or directory %q: %w", arg, err)
 		}
@@ -57,12 +59,6 @@ func imagePaths(args []string) ([]string, error) {
 				return nil, err
 			}
 			continue
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			info, err = os.Stat(path)
-			if err != nil {
-				return nil, fmt.Errorf("unreadable image %q: %w", path, err)
-			}
 		}
 		if !info.Mode().IsRegular() {
 			return nil, fmt.Errorf("image %q is not a regular file", path)
@@ -80,19 +76,31 @@ func appendDirectoryImages(paths []string, path string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve directory %q: %w", path, err)
 	}
-	entries, err := os.ReadDir(dir)
+	file, err := os.Open(dir)
 	if err != nil {
-		return nil, fmt.Errorf("read directory %q: %w", dir, err)
+		return nil, fmt.Errorf("open directory %q: %w", dir, err)
 	}
-	for _, entry := range entries {
-		if !isPartFile(entry) {
-			continue
+	defer file.Close()
+	start := len(paths)
+	for {
+		entries, err := file.ReadDir(1024)
+		for _, entry := range entries {
+			if !isPartFile(entry) {
+				continue
+			}
+			if len(paths) == maxImageFiles {
+				return nil, fmt.Errorf("decode accepts at most %d image files", maxImageFiles)
+			}
+			paths = append(paths, filepath.Join(dir, entry.Name()))
 		}
-		if len(paths) == maxImageFiles {
-			return nil, fmt.Errorf("decode accepts at most %d image files", maxImageFiles)
+		if err == io.EOF {
+			break
 		}
-		paths = append(paths, filepath.Join(dir, entry.Name()))
+		if err != nil {
+			return nil, fmt.Errorf("read directory %q: %w", dir, err)
+		}
 	}
+	sort.Strings(paths[start:])
 	return paths, nil
 }
 

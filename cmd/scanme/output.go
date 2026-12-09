@@ -16,7 +16,9 @@ type stagedPNG struct {
 	path string
 }
 
-func writePNGs(dir string, frames []protocol.Frame, size int, force bool) error {
+var renamePNG = os.Rename
+
+func writePNGs(dir string, frames []protocol.Frame, size int, force bool) (err error) {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return fmt.Errorf("create output directory: %w", err)
 	}
@@ -42,9 +44,31 @@ func writePNGs(dir string, frames []protocol.Frame, size int, force bool) error 
 	}
 
 	staged := make([]stagedPNG, 0, len(frames))
+	backups := make([]string, 0, len(oldParts))
+	published := 0
 	defer func() {
-		for _, part := range staged {
-			os.Remove(part.temp)
+		if err != nil {
+			for _, part := range staged[:published] {
+				if removeErr := os.Remove(part.path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+					err = errors.Join(err, fmt.Errorf("remove published part %q: %w", part.path, removeErr))
+				}
+			}
+			for i, backup := range backups {
+				if restoreErr := renamePNG(backup, oldParts[i]); restoreErr != nil {
+					err = errors.Join(err, fmt.Errorf("restore old part %q from %q: %w", oldParts[i], backup, restoreErr))
+				}
+			}
+		} else {
+			for _, backup := range backups {
+				if removeErr := os.Remove(backup); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+					err = errors.Join(err, fmt.Errorf("remove backup %q: %w", backup, removeErr))
+				}
+			}
+		}
+		for _, part := range staged[published:] {
+			if removeErr := os.Remove(part.temp); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+				err = errors.Join(err, fmt.Errorf("remove staged part %q: %w", part.temp, removeErr))
+			}
 		}
 	}()
 	for _, frame := range frames {
@@ -72,17 +96,24 @@ func writePNGs(dir string, frames []protocol.Frame, size int, force bool) error 
 			return fmt.Errorf("write %q: %w", path, err)
 		}
 	}
-	for _, path := range oldParts {
-		if err := os.Remove(path); err != nil {
-			return fmt.Errorf("remove old part %q: %w", path, err)
+	for nextBackup := 0; len(backups) < len(oldParts); nextBackup++ {
+		backup := filepath.Join(dir, fmt.Sprintf(".scanme-bak-%d", nextBackup))
+		if _, err := os.Lstat(backup); err == nil {
+			continue
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("inspect backup path %q: %w", backup, err)
 		}
+		path := oldParts[len(backups)]
+		if err := renamePNG(path, backup); err != nil {
+			return fmt.Errorf("back up old part %q: %w", path, err)
+		}
+		backups = append(backups, backup)
 	}
-	for len(staged) > 0 {
-		part := staged[0]
-		if err := os.Rename(part.temp, part.path); err != nil {
+	for _, part := range staged {
+		if err := renamePNG(part.temp, part.path); err != nil {
 			return fmt.Errorf("publish %q: %w", part.path, err)
 		}
-		staged = staged[1:]
+		published++
 	}
 	return nil
 }
