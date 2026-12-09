@@ -92,6 +92,24 @@ func TestFlagErrorReportedOnce(t *testing.T) {
 	}
 }
 
+func TestEmptyOutputRejectedBeforeIO(t *testing.T) {
+	const text = "new"
+	stdin := strings.NewReader(text)
+	missing := filepath.Join(t.TempDir(), "missing.png")
+	for _, args := range [][]string{
+		{"encode", "--out", ""},
+		{"decode", "--out=", missing},
+	} {
+		err := run(args, stdin, io.Discard, io.Discard)
+		if err == nil || err.Error() != "--out must not be empty" {
+			t.Errorf("%v: got error %v, want --out must not be empty", args, err)
+		}
+	}
+	if stdin.Len() != len(text) {
+		t.Fatal("encode read stdin before rejecting empty --out")
+	}
+}
+
 func TestMalformedPNGLeavesOutputUntouched(t *testing.T) {
 	dir := t.TempDir()
 	image := filepath.Join(dir, "bad.png")
@@ -155,21 +173,29 @@ func TestEncodeRequiresForceToReplaceBatch(t *testing.T) {
 }
 
 func TestEncodeCleansTempsWhenStagingFails(t *testing.T) {
+	const chunk = 1200
 	dir := t.TempDir()
-	old := filepath.Join(dir, "part-001-of-001.png")
-	if err := os.WriteFile(old, []byte("previous"), 0644); err != nil {
-		t.Fatal(err)
+	oldParts := []string{"part-001-of-002.png", "part-002-of-002.png"}
+	for _, name := range oldParts {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	frames, err := protocol.Split(protocol.TypeText, []byte("new"), 2)
+	frames, err := protocol.Split(protocol.TypeText, []byte(strings.Repeat("x", chunk+1)), chunk)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Fail after the first PNG was staged, before any new part is published.
-	frames[1].Index = frames[1].Total
-	if err := writePNGs(dir, frames, 128, true); err == nil || !strings.Contains(err.Error(), "out of range") {
-		t.Fatalf("stage invalid frame: %v", err)
+	// Stage the short chunk first, then fail to render the full chunk at 128 pixels.
+	frames[0], frames[1] = frames[1], frames[0]
+	if err := writePNGs(dir, frames, 128, true); err == nil || !strings.Contains(err.Error(), "too small") {
+		t.Fatalf("stage full chunk at 128 pixels: %v", err)
 	}
-	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+	for _, name := range oldParts {
+		if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != name {
+			t.Errorf("old part %q = %q, %v", name, got, err)
+		}
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != len(oldParts) {
 		t.Fatalf("output directory after failure contains %v, %v", entries, err)
 	}
 }

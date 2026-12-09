@@ -89,6 +89,9 @@ func encode(args []string, stdin io.Reader, stderr io.Writer) error {
 	if err := parseFlags(flags, args); err != nil {
 		return err
 	}
+	if *out == "" {
+		return fmt.Errorf("--out must not be empty")
+	}
 	if flags.NArg() != 0 {
 		return fmt.Errorf("encode takes no positional arguments")
 	}
@@ -154,6 +157,15 @@ func decode(args []string, stdout, stderr io.Writer) error {
 	if err := parseFlags(flags, args); err != nil {
 		return err
 	}
+	var hasOut bool
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "out" {
+			hasOut = true
+		}
+	})
+	if hasOut && *out == "" {
+		return fmt.Errorf("--out must not be empty")
+	}
 	if flags.NArg() == 0 {
 		return fmt.Errorf("decode requires at least one PNG file or directory")
 	}
@@ -189,7 +201,7 @@ func decode(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if *out != "" {
+	if hasOut {
 		return writeDecoded(*out, data, inputs, *force)
 	}
 	_, err = stdout.Write(data)

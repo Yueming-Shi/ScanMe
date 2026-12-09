@@ -30,6 +30,7 @@ func writePNGs(dir string, frames []protocol.Frame, size int, force bool) error 
 	if err != nil {
 		return fmt.Errorf("read output directory: %w", err)
 	}
+	var oldParts []string
 	for _, entry := range entries {
 		if !isPartFile(entry) {
 			continue
@@ -37,10 +38,7 @@ func writePNGs(dir string, frames []protocol.Frame, size int, force bool) error 
 		if !force {
 			return fmt.Errorf("output directory %q already contains part PNGs; use a fresh directory or --force", dir)
 		}
-		path := filepath.Join(dir, entry.Name())
-		if err := os.Remove(path); err != nil {
-			return fmt.Errorf("remove old part %q: %w", path, err)
-		}
+		oldParts = append(oldParts, filepath.Join(dir, entry.Name()))
 	}
 
 	staged := make([]stagedPNG, 0, len(frames))
@@ -52,9 +50,11 @@ func writePNGs(dir string, frames []protocol.Frame, size int, force bool) error 
 	for _, frame := range frames {
 		name := fmt.Sprintf("part-%03d-of-%03d.png", int(frame.Index)+1, frame.Total)
 		path := filepath.Join(dir, name)
-		// Non-regular entries are left in place during cleanup.
-		if _, err := os.Lstat(path); err == nil {
-			return fmt.Errorf("output part %q already exists", path)
+		// Only existing regular parts can be replaced.
+		if info, err := os.Lstat(path); err == nil {
+			if !force || !info.Mode().IsRegular() {
+				return fmt.Errorf("output part %q already exists", path)
+			}
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("inspect output part %q: %w", path, err)
 		}
@@ -72,6 +72,11 @@ func writePNGs(dir string, frames []protocol.Frame, size int, force bool) error 
 			return fmt.Errorf("write %q: %w", path, err)
 		}
 	}
+	for _, path := range oldParts {
+		if err := os.Remove(path); err != nil {
+			return fmt.Errorf("remove old part %q: %w", path, err)
+		}
+	}
 	for len(staged) > 0 {
 		part := staged[0]
 		if err := os.Rename(part.temp, part.path); err != nil {
@@ -83,11 +88,23 @@ func writePNGs(dir string, frames []protocol.Frame, size int, force bool) error 
 }
 
 func writeDecoded(path string, data []byte, inputs []os.FileInfo, force bool) error {
+	dir, name := filepath.Split(path)
+	if name == "" {
+		return fmt.Errorf("output %q must name a file", path)
+	}
+	if dir == "" {
+		dir = "."
+	}
+	dir, err := resolveDirectory(dir)
+	if err != nil {
+		return fmt.Errorf("resolve output directory for %q: %w", path, err)
+	}
+	path = filepath.Join(dir, name)
 	mode, err := checkDecodeOutput(path, inputs, force)
 	if err != nil {
 		return err
 	}
-	file, err := createTempOutput(filepath.Dir(path), mode)
+	file, err := createTempOutput(dir, mode)
 	if err != nil {
 		return fmt.Errorf("stage %q: %w", path, err)
 	}
