@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -26,6 +27,11 @@ func TestEncodeDecodePNG(t *testing.T) {
 	if filepath.Base(paths[0]) != "part-001-of-009.png" {
 		t.Fatalf("wrong filename: %s", paths[0])
 	}
+	explicit := filepath.Join(dir, "first.image")
+	if err := os.Rename(paths[0], explicit); err != nil {
+		t.Fatal(err)
+	}
+	paths[0] = explicit
 	args := []string{"decode"}
 	for i := len(paths) - 1; i >= 0; i-- {
 		args = append(args, paths[i])
@@ -38,6 +44,14 @@ func TestEncodeDecodePNG(t *testing.T) {
 		t.Fatalf("decoded %q; want %q", stdout.String(), text)
 	}
 
+	if err := os.Rename(explicit, filepath.Join(dir, "PART-0001-OF-0009.PNG")); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"cover.png", "part-cover-of-book.png", "part-01-of-009.png", "part-001-of-09.png"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("invalid PNG"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	output := filepath.Join(t.TempDir(), "decoded.txt")
 	stdout.Reset()
 	if err := run([]string{"decode", "--out", output, dir}, strings.NewReader(""), &stdout, &stderr); err != nil {
@@ -46,6 +60,23 @@ func TestEncodeDecodePNG(t *testing.T) {
 	got, err := os.ReadFile(output)
 	if err != nil || string(got) != text || stdout.Len() != 0 {
 		t.Fatalf("decoded file = %q, %v; stdout = %q", got, err, &stdout)
+	}
+}
+
+func TestEncodeDecodeMaxChunk(t *testing.T) {
+	const alphabet = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!-_?,. "
+	text := strings.Repeat(alphabet, 1699/len(alphabet)+1)[:1699]
+	dir := t.TempDir()
+	if err := run([]string{"encode", "--out", dir, "--chunk", "1699"}, strings.NewReader(text), io.Discard, io.Discard); err != nil {
+		t.Fatalf("encode full chunk: %v", err)
+	}
+	part := filepath.Join(dir, "part-001-of-001.png")
+	var stdout bytes.Buffer
+	if err := run([]string{"decode", part}, strings.NewReader(""), &stdout, io.Discard); err != nil {
+		t.Fatalf("decode full chunk: %v", err)
+	}
+	if stdout.String() != text {
+		t.Fatal("decoded full chunk differs from input")
 	}
 }
 
@@ -91,8 +122,12 @@ func TestMalformedPNGLeavesOutputUntouched(t *testing.T) {
 
 func TestEncodeRequiresForceToReplaceBatch(t *testing.T) {
 	dir := t.TempDir()
-	old := filepath.Join(dir, "part-001-of-002.png")
-	keep := filepath.Join(dir, "other.txt")
+	old := filepath.Join(dir, "PART-0010-OF-0020.PNG")
+	keep := filepath.Join(dir, "part-cover-of-book.png")
+	keepDir := filepath.Join(dir, "part-001-of-003.png")
+	if err := os.Mkdir(keepDir, 0755); err != nil {
+		t.Fatal(err)
+	}
 	for _, path := range []string{old, keep} {
 		if err := os.WriteFile(path, []byte("previous"), 0644); err != nil {
 			t.Fatal(err)
@@ -114,28 +149,72 @@ func TestEncodeRequiresForceToReplaceBatch(t *testing.T) {
 	if got, err := os.ReadFile(keep); err != nil || string(got) != "previous" {
 		t.Fatalf("unrelated file = %q, %v", got, err)
 	}
+	if info, err := os.Stat(keepDir); err != nil || !info.IsDir() {
+		t.Fatalf("numbered directory should be preserved: %v, %v", info, err)
+	}
 }
 
-func TestEncodeRestoresOldBatchWhenPublishFails(t *testing.T) {
+func TestEncodeCleansTempsWhenStagingFails(t *testing.T) {
 	dir := t.TempDir()
 	old := filepath.Join(dir, "part-001-of-001.png")
 	if err := os.WriteFile(old, []byte("previous"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	frames, err := protocol.Split(protocol.TypeText, []byte("new"), 10)
+	frames, err := protocol.Split(protocol.TypeText, []byte("new"), 2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Two staged files target the same final name, so the second publish must fail.
-	if err := writePNGs(dir, append(frames, frames[0]), 128, true); err == nil {
-		t.Fatal("published colliding part names")
+	// Fail after the first PNG was staged, before any new part is published.
+	frames[1].Index = frames[1].Total
+	if err := writePNGs(dir, frames, 128, true); err == nil || !strings.Contains(err.Error(), "out of range") {
+		t.Fatalf("stage invalid frame: %v", err)
 	}
-	if got, err := os.ReadFile(old); err != nil || string(got) != "previous" {
-		t.Fatalf("old part after failure = %q, %v", got, err)
-	}
-	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
 		t.Fatalf("output directory after failure contains %v, %v", entries, err)
 	}
+}
+
+func TestEncodeDecodeSymlinkParent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix symlink and parent traversal semantics")
+	}
+	root := t.TempDir()
+	realParent := filepath.Join(root, "real")
+	target := filepath.Join(realParent, "target")
+	if err := os.MkdirAll(target, 0755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	// Keep the .. component for the filesystem to resolve after following link.
+	alias := link + "/../qr"
+	real := filepath.Join(realParent, "qr")
+	lexical := filepath.Join(root, "qr")
+	for _, batch := range []struct{ dir, text string }{{real, "original"}, {lexical, "separate"}} {
+		args := []string{"encode", "--out", batch.dir, "--chunk", "4", "--size", "256"}
+		if err := run(args, strings.NewReader(batch.text), io.Discard, io.Discard); err != nil {
+			t.Fatalf("encode %q: %v", batch.dir, err)
+		}
+	}
+	checkBatch := func(dir, want string) {
+		t.Helper()
+		var stdout bytes.Buffer
+		if err := run([]string{"decode", dir}, strings.NewReader(""), &stdout, io.Discard); err != nil {
+			t.Fatalf("decode %q: %v", dir, err)
+		}
+		if stdout.String() != want {
+			t.Fatalf("decode %q = %q, want %q", dir, &stdout, want)
+		}
+	}
+	checkBatch(alias, "original")
+	args := []string{"encode", "--out", alias, "--force", "--size", "256"}
+	if err := run(args, strings.NewReader("replacement"), io.Discard, io.Discard); err != nil {
+		t.Fatalf("force encode through symlink parent: %v", err)
+	}
+	checkBatch(real, "replacement")
+	checkBatch(lexical, "separate")
 }
 
 func TestDecodeOutputOverwrite(t *testing.T) {
@@ -176,7 +255,7 @@ func TestEncodeRejectsInputAbovePartLimit(t *testing.T) {
 		args := append([]string{"encode", "--out", dir, "--chunk", "1"}, flags...)
 		stdin := bytes.NewReader(append(data, 'x'))
 		err := run(args, stdin, io.Discard, io.Discard)
-		if err == nil || err.Error() != "input too large: need more than 65535 parts at --chunk 1" {
+		if err == nil || err.Error() != "input needs more than 65535 parts at --chunk 1" {
 			t.Fatalf("encode with flags %v: %v", flags, err)
 		}
 		if len(flags) == 0 && stdin.Len() != 1 {
@@ -185,20 +264,43 @@ func TestEncodeRejectsInputAbovePartLimit(t *testing.T) {
 	}
 }
 
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+func TestEncodeRejectsInputAbovePayloadLimit(t *testing.T) {
+	stdin := &io.LimitedReader{R: zeroReader{}, N: (64 << 20) + 2}
+	args := []string{"encode", "--out", t.TempDir(), "--chunk", "1699", "--size", "128"}
+	err := run(args, stdin, io.Discard, io.Discard)
+	if err == nil || err.Error() != "input exceeds 64 MiB limit" {
+		t.Fatalf("encode oversized payload: %v", err)
+	}
+	if stdin.N != 1 {
+		t.Fatalf("stdin bytes remaining = %d; want 1", stdin.N)
+	}
+}
+
 func TestImagePathsSymlinkPolicy(t *testing.T) {
 	dir := t.TempDir()
-	image := filepath.Join(dir, "image.PNG")
+	image := filepath.Join(dir, "part-001-of-001.PNG")
 	if err := os.WriteFile(image, nil, 0644); err != nil {
 		t.Fatal(err)
 	}
-	link := filepath.Join(dir, "link.png")
+	link := filepath.Join(dir, "part-002-of-002.png")
 	if err := os.Symlink(image, link); err != nil {
 		t.Skipf("cannot create file symlink: %v", err)
 	}
-	if paths, err := imagePaths([]string{dir}); err != nil || len(paths) != 1 || paths[0].path != image {
+	resolvedDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if paths, err := imagePaths([]string{dir}); err != nil || len(paths) != 1 || paths[0] != filepath.Join(resolvedDir, filepath.Base(image)) {
 		t.Fatalf("directory image paths = %v, %v; want only %q", paths, err, image)
 	}
-	if paths, err := imagePaths([]string{link}); err != nil || len(paths) != 1 || paths[0].path != link {
+	if paths, err := imagePaths([]string{link}); err != nil || len(paths) != 1 || paths[0] != link {
 		t.Fatalf("explicit image paths = %v, %v; want %q", paths, err, link)
 	}
 	dirLink := filepath.Join(t.TempDir(), "dirlink")

@@ -16,8 +16,8 @@ import (
 
 const (
 	MaxPNGBytes    = 20 << 20
-	MaxImageSide   = 8192
-	MaxImagePixels = 32_000_000
+	MaxImageSide   = 4096
+	MaxImagePixels = 16_000_000
 	MinRenderSize  = 128
 	MaxRenderSize  = 4096
 )

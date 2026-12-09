@@ -28,9 +28,9 @@ Replace the example version, commit, and build time with your build values. On W
 
 The `< note.txt` example uses shell input redirection. On Windows, run that example from Command Prompt with `scanme.exe`.
 
-With no `--text` or `--in`, `encode` reads stdin. The default output directory is `scanme-out`. Use a fresh `--out` directory for each message or pass `--force` to replace the existing `part-*-of-*.png` files. ScanMe renders all the new PNGs before publishing them and refuses a final part path that is a symlink. Only one encode can write to a directory at a time. The default chunk limit is 600 content bytes, and the default image size is 1024 × 1024 pixels. If the image is too small for its QR code, increase `--size`.
+With no `--text` or `--in`, `encode` reads stdin. The default output directory is `scanme-out`. Use a fresh `--out` directory for each message or pass `--force` to delete existing part files before rendering replacements. Part files are regular files named like `part-001-of-002.png`, with at least three digits in each field and case-insensitive matching. ScanMe stages all new PNGs in the output directory before renaming them into place. The default chunk limit is 600 content bytes, and the default image size is 1024 × 1024 pixels. If the image is too small for its QR code, increase `--size`.
 
-`decode` reads regular files with a case-insensitive `.png` extension directly inside each directory. It accepts symlinks to regular files as individual file arguments. It validates frame metadata as it reads the images, ignores identical duplicate parts, and verifies the checksum before writing the text. `decode --out` stages the text beside the destination and requires `--force` to replace an existing file. ScanMe refuses a destination that resolves to an input image. Publishing a new file without `--force` requires hard-link support on the destination filesystem. Without `--out`, `decode` writes to stdout without adding a newline and preserves all characters and line endings.
+`decode` reads only part files directly inside each directory. Individual file arguments can have any name and can be symlinks to regular files. ScanMe validates frame metadata as it reads the images, ignores identical duplicate parts, and verifies the checksum before writing the text. `decode --out` stages the text beside the destination and requires `--force` to replace an existing file. ScanMe refuses a destination that resolves to an input image. Without `--out`, `decode` writes to stdout without adding a newline and preserves all characters and line endings.
 
 ## Limits
 
@@ -38,12 +38,17 @@ With no `--text` or `--in`, `encode` reads stdin. The default output directory i
 | --- | --- |
 | Encode `--chunk` | 1–1,699 content bytes per part |
 | Encode `--size` | 128–4,096 pixels per side |
-| Encode input | 65,535 × `--chunk` bytes. File and stdin reads stop at the limit plus one byte to detect overflow. |
+| Encode input | The smaller of 65,535 × `--chunk` bytes and 64 MiB. Reads stop at the limit plus one byte to detect overflow. |
 | Decode PNG file | 20 MiB per file |
-| Decode PNG dimensions | 8,192 pixels per side and 32 megapixels (32,000,000 pixels) per image, checked before decoding pixels |
+| Decode PNG dimensions | 4,096 pixels per side and 16 megapixels (16,000,000 pixels) per image, checked before decoding pixels |
 | Decode file count | 70,000 input images, including duplicates |
 | Decode payload | 64 MiB across unique parts |
 
-For a ScanMe round trip, the original payload must also fit within the 64 MiB decode limit.
+For a ScanMe round trip, use `--size` at most 4,000 so the square PNGs fit the decode pixel limit.
+
+## Known limitations
+
+- Decoding untrusted PNGs can be slow and CPU-heavy even within the image limits.
+- ScanMe is a single-user CLI. Keep local files stable while it runs and use each output directory from one process at a time. An interrupted encode can leave an incomplete batch or temporary files.
 
 See the [frame format](docs/PROTOCOL.md) for the wire protocol and reserved content types.

@@ -122,13 +122,16 @@ func encode(args []string, stdin io.Reader, stderr io.Writer) error {
 		defer file.Close()
 		stdin = file
 	}
-	maxInput := *chunk * protocol.MaxParts
+	maxInput := min(*chunk*protocol.MaxParts, protocol.MaxPayloadBytes)
 	input, err := io.ReadAll(io.LimitReader(stdin, int64(maxInput)+1))
 	if err != nil {
 		return fmt.Errorf("read input: %w", err)
 	}
 	if len(input) > maxInput {
-		return fmt.Errorf("input too large: need more than %d parts at --chunk %d", protocol.MaxParts, *chunk)
+		if maxInput == protocol.MaxPayloadBytes {
+			return fmt.Errorf("input exceeds %d MiB limit", protocol.MaxPayloadBytes>>20)
+		}
+		return fmt.Errorf("input needs more than %d parts at --chunk %d", protocol.MaxParts, *chunk)
 	}
 
 	c := codec.TextCodec{}
@@ -160,17 +163,17 @@ func decode(args []string, stdout, stderr io.Writer) error {
 	}
 	var assembly protocol.Assembly
 	inputs := make([]os.FileInfo, 0, len(paths))
-	for _, image := range paths {
-		content, info, err := image.read()
+	for _, path := range paths {
+		content, info, err := readImage(path)
 		if err != nil {
 			return err
 		}
 		frame, err := protocol.Unmarshal(content)
 		if err != nil {
-			return fmt.Errorf("%q: %w", image.path, err)
+			return fmt.Errorf("%q: %w", path, err)
 		}
 		if err := assembly.Add(frame); err != nil {
-			return fmt.Errorf("%q: %w", image.path, err)
+			return fmt.Errorf("%q: %w", path, err)
 		}
 		inputs = append(inputs, info)
 	}

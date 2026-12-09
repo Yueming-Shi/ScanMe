@@ -8,7 +8,37 @@ import (
 	"image/png"
 	"strings"
 	"testing"
+
+	"github.com/Yueming-Shi/ScanMe/internal/protocol"
 )
+
+func TestFullFrameRoundTrip(t *testing.T) {
+	const chunk = 1699
+	const alphabet = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!-_?,. "
+	input := strings.Repeat(alphabet, chunk/len(alphabet)+1)[:chunk]
+	frames, err := protocol.Split(protocol.TypeText, []byte(input), chunk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err := protocol.Marshal(frames[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(content) != 2331 {
+		t.Fatalf("frame length = %d, want 2331", len(content))
+	}
+	var encoded bytes.Buffer
+	if err := Write(&encoded, content, 1024); err != nil {
+		t.Fatalf("write full QR frame: %v", err)
+	}
+	got, err := Read(&encoded)
+	if err != nil {
+		t.Fatalf("read full QR frame: %v", err)
+	}
+	if got != content {
+		t.Fatal("decoded QR frame differs from input")
+	}
+}
 
 func TestReadRejectsOversizedPNGFile(t *testing.T) {
 	input := bytes.NewReader(make([]byte, (20<<20)+2))
@@ -25,7 +55,7 @@ func TestReadRejectsOversizedDimensions(t *testing.T) {
 	if err := png.Encode(&tiny, image.NewGray(image.Rect(0, 0, 1, 1))); err != nil {
 		t.Fatal(err)
 	}
-	for _, dimensions := range [][2]uint32{{8193, 1}, {1, 8193}, {8000, 4001}} {
+	for _, dimensions := range [][2]uint32{{4097, 1}, {1, 4097}, {4001, 4000}} {
 		data := bytes.Clone(tiny.Bytes())
 		binary.BigEndian.PutUint32(data[16:20], dimensions[0])
 		binary.BigEndian.PutUint32(data[20:24], dimensions[1])
